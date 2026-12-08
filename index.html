@@ -273,7 +273,7 @@ var THEMES = [
   {id:"things", name:"日常用品", emoji:"🏠"}
 ];
 
-var STICKER_POOL = ["🌸","🌈","⭐","🦄","🎀","🍓","🐰","🧁","🦋","🎁","🍀","🌙","💗","🐣","🐠","🎈","🍦","🧸","👑","🌻","💕","🐱","🍑","🌼","🐣","🍀"];
+var STICKER_POOL = ["🌸","🌈","⭐","🦄","🎀","🍓","🐰","🧁","🦋","🎁","🍀","🌙","💗","🐣","🐠","🎈","🍦","🧸","👑","🌻","💕","🐱","🍑","🌼"];
 
 /* theme, id, en, zh, emoji, num? */
 var RAW = [
@@ -461,36 +461,74 @@ function pickVoice(){
   }
   return best;
 }
+var AUDIO_MAP = {};
+WORDS.forEach(function(w){ AUDIO_MAP[w.en.toLowerCase()] = "audio/w_" + w.id + ".mp3"; });
+Object.keys(LETTER_NAME_US).forEach(function(k){
+  var nm = LETTER_NAME_US[k].toLowerCase();
+  if(!AUDIO_MAP[nm]) AUDIO_MAP[nm] = "audio/l_" + k.toLowerCase() + ".mp3";
+});
+var curAudio = null;
+function stopAudio(){
+  if(curAudio){
+    try{ curAudio.onended=null; curAudio.onerror=null; curAudio.pause(); curAudio.src=""; }catch(e){}
+    curAudio=null;
+  }
+}
+function speakSynthOne(text, done){
+  if(!window.speechSynthesis){ if(done) done(); return; }
+  try{
+    var synth=window.speechSynthesis;
+    var v=pickVoice();
+    var u=new SpeechSynthesisUtterance(text);
+    if(v){ try{ u.voice=v; }catch(e){} u.lang=v.lang||"en-US"; }
+    else u.lang="en-US";
+    u.rate=VOICE_RATE;
+    if(done){ u.onend=done; u.onerror=done; }
+    synth.speak(u);
+    try{ if(synth.paused) synth.resume(); }catch(e){}
+  }catch(e){ if(done) done(); }
+}
 function speakParts(parts){
-  if(!window.speechSynthesis) return;
   var list=[];
   for(var i=0;i<(parts||[]).length;i++){
     var s=String(parts[i]==null?"":parts[i]).replace(/\s+/g," ").trim();
     if(s) list.push(s);
   }
   if(!list.length) return;
-  var synth=window.speechSynthesis;
   var my=++speakGen;
+  stopAudio();
   var delay=0;
   try{
-    if(synth.speaking||synth.pending){ synth.cancel(); delay=80; }
+    if(window.speechSynthesis && (speechSynthesis.speaking||speechSynthesis.pending)){ speechSynthesis.cancel(); delay=60; }
   }catch(e){}
-  function fire(){
-    if(my!==speakGen) return;
-    try{
-      var v=pickVoice();
-      list.forEach(function(text){
-        var u=new SpeechSynthesisUtterance(text);
-        if(v){ try{ u.voice=v; }catch(e){} u.lang=v.lang||"en-US"; }
-        else u.lang="en-US";
-        u.rate=VOICE_RATE;
-        synth.speak(u);
-      });
-      try{ if(synth.paused) synth.resume(); }catch(e){}
-    }catch(e){}
+  function playAt(idx){
+    if(my!==speakGen || idx>=list.length) return;
+    var text=list[idx];
+    var next=function(){ playAt(idx+1); };
+    var file=AUDIO_MAP[text.toLowerCase()];
+    if(file){
+      try{
+        var a=new Audio("./"+file);
+        a.playbackRate=0.92;
+        curAudio=a;
+        var fell=false;
+        function fb(){
+          if(fell || my!==speakGen) return;
+          fell=true;
+          if(curAudio===a) curAudio=null;
+          speakSynthOne(text, next);
+        }
+        a.onended=function(){ if(curAudio===a) curAudio=null; next(); };
+        a.onerror=fb;
+        var p=a.play();
+        if(p && typeof p.catch==="function") p.catch(fb);
+        return;
+      }catch(e){}
+    }
+    speakSynthOne(text, next);
   }
-  if(delay) setTimeout(fire, delay);
-  else fire();
+  if(delay) setTimeout(function(){ playAt(0); }, delay);
+  else playAt(0);
 }
 function speak(text){ speakParts([text]); }
 function speakWord(w){
@@ -610,6 +648,7 @@ function renderHome(){
   for(i=0;i<Math.min(ts,6);i++) extraStick+="🌸";
   var meta = tw||ts ? ("今天会了 "+tw+" 个词"+(ts?" · 得到 "+ts+" 张贴纸":"")) : "今天还没有星星，点下面开始吧";
   el.innerHTML=
+    (updWaiting ? '<div class="stars-card" id="updBanner" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;margin-bottom:12px"><span>✨ 有新版本啦</span><button type="button" id="updGo" style="border:0;background:var(--pink);color:#fff;padding:8px 14px;border-radius:999px;font-size:14px;font-weight:700">点我更新</button></div>' : '')+
     '<div class="greet">'+
       '<button type="button" class="spark" id="parentHit" aria-label="">✨</button>'+
       '<button type="button" class="hi" id="hiBtn">Hi, '+esc(name)+'! 👋</button>'+
@@ -629,6 +668,7 @@ function renderHome(){
     '</div>'+
     '<p class="hint">添加到主屏幕，没网也能玩<br>没声音请检查静音键</p>';
   $("hiBtn").onclick=function(){ speak("Hi, "+name+"!"); };
+  if($("updGo")) $("updGo").onclick=function(){ updActivate(); };
   var ch=document.getElementById("changeName");
   if(ch) ch.onclick=function(){ goPick(); };
   el.querySelectorAll(".mode").forEach(function(b){
@@ -982,6 +1022,7 @@ function paintSpell(){
 function checkSpell(){
   var sp=letters.spell, w=letters.list[letters.i];
   if(sp.slots.join("")===sp.target.join("")){
+    markCorrect(w.id);
     sfxGood();
     var praise=Math.random()<0.45 && store.name;
     if(praise) speak("Great job, "+store.name+"!");
@@ -999,13 +1040,20 @@ function checkSpell(){
     }, last?200:350);
   } else {
     sfxBad();
-    toast("再试一次吧");
     var box=$("slots");
     if(box){ box.style.animation="shake .4s ease"; setTimeout(function(){ box.style.animation=""; }, 400); }
     speakWord(w);
+    var kept=0;
     setTimeout(function(){
-      sp.slots=sp.target.map(function(){ return ""; });
-      sp.used=sp.pool.map(function(){ return false; });
+      for(var idx=0;idx<sp.slots.length;idx++){
+        if(sp.slots[idx]===sp.target[idx]){ kept++; }
+        else if(sp.slots[idx]){
+          var wrongCh=sp.slots[idx];
+          sp.slots[idx]="";
+          for(var j=0;j<sp.pool.length;j++){ if(sp.used[j] && sp.pool[j]===wrongCh){ sp.used[j]=false; break; } }
+        }
+      }
+      toast(kept>0 ? "对了的帮你留着啦，再试试剩下的" : "再试一次吧");
       paintSpell();
     }, 450);
   }
@@ -1158,6 +1206,18 @@ function runShot(kind){
 }
 
 /* ---------- 启动 ---------- */
+var updWaiting=null, updClicked=false, updReloading=false;
+function updShow(sw){
+  if(!sw || !navigator.serviceWorker.controller) return;
+  updWaiting=sw;
+  if(view==="home") renderHome();
+}
+function updReload(){ if(updReloading) return; updReloading=true; location.reload(); }
+function updActivate(){
+  updClicked=true;
+  if(updWaiting){ try{ updWaiting.postMessage("SKIP_WAITING"); }catch(e){} }
+  setTimeout(updReload, 500);
+}
 function boot(){
   document.title=APP_NAME;
   store=loadStore();
@@ -1165,14 +1225,22 @@ function boot(){
   var shot=q.get("shot");
   if(shot){ runShot(shot); return; }
   if("serviceWorker" in navigator){
-    navigator.serviceWorker.register("./sw.js").then(function(){
-      try{ if(navigator.serviceWorker.controller) navigator.serviceWorker.getRegistration().then(function(r){ if(r) r.update(); }); }catch(e){}
+    navigator.serviceWorker.register("./sw.js").then(function(reg){
+      function watch(sw){
+        if(!sw) return;
+        if(sw.state==="installed") updShow(sw);
+        sw.addEventListener("statechange", function(){ if(sw.state==="installed") updShow(sw); });
+      }
+      if(reg.waiting) updShow(reg.waiting);
+      if(reg.installing) watch(reg.installing);
+      reg.addEventListener("updatefound", function(){ watch(reg.installing); });
+      try{ reg.update(); }catch(e){}
+      document.addEventListener("visibilitychange", function(){
+        if(document.visibilityState==="visible"){ try{ reg.update(); }catch(e){} }
+      });
     }).catch(function(){});
-    var reloaded=false;
     navigator.serviceWorker.addEventListener("controllerchange", function(){
-      if(reloaded) return; reloaded=true;
-      try{ if(sessionStorage.getItem("kidseng.reloaded")) return; sessionStorage.setItem("kidseng.reloaded","1"); }catch(e){}
-      location.reload();
+      if(updClicked) updReload();
     });
   }
   if(!store.name){ show("pick"); renderPick(false); }
